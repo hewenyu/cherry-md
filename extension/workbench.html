@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cherry-MD · 本地 WASM AI 对照工作台</title>
+  <style>
+    :root {
+      --bg-void: #09090b;
+      --bg-glass: rgba(15, 15, 20, 0.84);
+      --bg-surface: rgba(255, 255, 255, 0.045);
+      --bg-surface-hover: rgba(255, 255, 255, 0.09);
+      --border: rgba(255, 255, 255, 0.085);
+      --border-glow: rgba(244, 63, 94, 0.45);
+      --text: #fafafa;
+      --muted: #a1a1aa;
+      --accent-grad: linear-gradient(135deg, #f43f5e 0%, #e11d48 50%, #8b5cf6 100%);
+      --green: #10b981;
+      --rose: #f43f5e;
+      --violet: #a78bfa;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background-color: var(--bg-void);
+      background-image:
+        radial-gradient(100% 50% at 10% 0%, rgba(244, 63, 94, 0.14), transparent 58%),
+        radial-gradient(90% 45% at 92% 0%, rgba(139, 92, 246, 0.12), transparent 60%);
+      color: var(--text);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    header.wb-top {
+      background: var(--bg-glass);
+      backdrop-filter: blur(20px) saturate(160%);
+      border-bottom: 1px solid var(--border);
+      padding: 11px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .wb-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 750;
+      font-size: 15px;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+    .brand-gem {
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      background: var(--accent-grad);
+      display: inline-grid;
+      place-items: center;
+      font-size: 13px;
+      color: #ffffff;
+      box-shadow: 0 5px 16px -4px rgba(244, 63, 94, 0.55);
+    }
+    .offline-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.28);
+      color: #6ee7b7;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .offline-pill::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--green);
+      box-shadow: 0 0 8px rgba(16, 185, 129, 0.9);
+    }
+    button.btn {
+      background: var(--bg-surface);
+      color: #e4e4e7;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      font-family: inherit;
+      transition: all 0.15s ease;
+    }
+    button.btn:hover {
+      background: var(--bg-surface-hover);
+      border-color: var(--border-glow);
+      color: #ffffff;
+    }
+    button.btn.primary {
+      background: var(--accent-grad);
+      border-color: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+      font-weight: 600;
+      box-shadow: 0 6px 18px -6px rgba(244, 63, 94, 0.55);
+    }
+    button.btn.primary:hover { filter: brightness(1.07); }
+    .seg-group {
+      display: inline-flex;
+      gap: 3px;
+      padding: 3px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.075);
+    }
+    .seg-btn {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid transparent;
+      border-radius: 7px;
+      padding: 4px 11px;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      font-family: inherit;
+      transition: all 0.15s ease;
+    }
+    .seg-btn:hover { color: #fafafa; }
+    .seg-btn.active {
+      background: rgba(255, 255, 255, 0.11);
+      border-color: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+      font-weight: 600;
+    }
+    #paste-drawer {
+      display: none;
+      padding: 12px 18px;
+      background: rgba(14, 14, 19, 0.94);
+      border-bottom: 1px solid var(--border);
+      gap: 8px;
+      flex-direction: column;
+    }
+    #paste-drawer.open { display: flex; }
+    #paste-url, #paste-html {
+      width: 100%;
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 12.5px;
+      outline: none;
+    }
+    #paste-url:focus, #paste-html:focus { border-color: var(--border-glow); }
+    #paste-html {
+      height: 120px;
+      font-family: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
+      font-size: 12px;
+      resize: vertical;
+    }
+    .status-banner {
+      display: none;
+      padding: 7px 18px;
+      font-size: 12px;
+      background: rgba(139, 92, 246, 0.14);
+      color: #ddd6fe;
+      border-bottom: 1px solid rgba(139, 92, 246, 0.28);
+    }
+    .status-banner.show { display: block; }
+    .status-banner.err {
+      background: rgba(244, 63, 94, 0.14);
+      color: #fecdd3;
+      border-bottom-color: rgba(244, 63, 94, 0.35);
+    }
+    .kpi-bar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      padding: 8px 18px;
+      background: rgba(9, 9, 11, 0.72);
+      border-bottom: 1px solid var(--border);
+      font-variant-numeric: tabular-nums;
+    }
+    .kpi-chip {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 11px;
+      display: inline-flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .kpi-label { color: var(--muted); }
+    .kpi-val { font-weight: 600; color: var(--text); }
+    .kpi-val.good { color: #34d399; }
+    .kpi-val.rose { color: #fda4af; }
+    .kpi-val.violet { color: #c4b5fd; }
+    main.split {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      min-height: 0;
+    }
+    .pane {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      min-width: 0;
+      border-right: 1px solid var(--border);
+    }
+    .pane:last-child { border-right: none; }
+    .pane-bar {
+      background: rgba(15, 15, 20, 0.76);
+      border-bottom: 1px solid var(--border);
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .pane-title { font-weight: 650; font-size: 12.5px; color: #e4e4e7; }
+    .pane-body {
+      flex: 1;
+      position: relative;
+      min-height: 0;
+      min-width: 0;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    #orig-frame { width: 100%; height: 100%; border: none; background: #ffffff; }
+    #trace-list-pane {
+      display: none;
+      height: 100%;
+      overflow-y: auto;
+      padding: 12px;
+      background: transparent;
+    }
+    .trace-item {
+      border: 1px solid rgba(255, 255, 255, 0.075);
+      border-left: 3px solid var(--rose);
+      border-radius: 10px;
+      padding: 9px 12px;
+      margin-bottom: 8px;
+      background: rgba(255, 255, 255, 0.03);
+      cursor: pointer;
+      font-size: 12px;
+      color: #d4d4d8;
+    }
+    .trace-item:hover { background: rgba(255, 255, 255, 0.065); }
+    .trace-item.kept { border-left-color: var(--green); }
+    .trace-meta { display: flex; justify-content: space-between; color: var(--muted); margin-bottom: 4px; gap: 8px; }
+    .badge { padding: 2px 7px; border-radius: 999px; font-weight: 700; font-size: 10.5px; }
+    .badge.kept { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.28); }
+    .badge.pruned { background: rgba(244, 63, 94, 0.15); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.28); }
+    .right-scroll {
+      flex: 1;
+      min-width: 0;
+      overflow-y: auto;
+      overflow-x: auto;
+      padding: 20px 24px;
+    }
+    .card {
+      max-width: 820px;
+      width: 100%;
+      margin: 0 auto;
+      background: #fcfcfd;
+      color: #18181b;
+      border-radius: 16px;
+      padding: 28px 32px;
+      line-height: 1.8;
+      font-size: 15.5px;
+      box-shadow: 0 24px 60px -18px rgba(0, 0, 0, 0.55);
+      overflow-wrap: anywhere;
+    }
+    .card.dark-reader {
+      background: #121217;
+      color: #e4e4e7;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+    }
+    .card h1 { margin: 0 0 10px; font-size: 25px; letter-spacing: -0.025em; line-height: 1.28; }
+    .meta { font-size: 12.5px; color: #71717a; margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid #e4e4e7; }
+    .card.dark-reader .meta { color: #a1a1aa; border-bottom-color: rgba(255, 255, 255, 0.09); }
+    .blk-hit { cursor: pointer; border-radius: 6px; padding: 2px 4px; }
+    .blk-hit:hover { background: rgba(244, 63, 94, 0.09); }
+    .card code { background: #f4f4f5; color: #be123c; padding: 2px 6px; border-radius: 5px; font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; font-size: 0.87em; }
+    .card.dark-reader code { background: rgba(255, 255, 255, 0.08); color: #fda4af; }
+    .card a { color: #e11d48; text-decoration: underline; text-underline-offset: 3px; }
+    .card.dark-reader a { color: #fda4af; }
+    .card figure { margin: 16px 0; border: 1px solid #e4e4e7; border-radius: 12px; padding: 12px; background: #f8fafc; text-align: center; }
+    .card.dark-reader figure { border-color: rgba(255, 255, 255, 0.09); background: rgba(255, 255, 255, 0.03); }
+    .card img { max-width: 100%; height: auto; border-radius: 8px; display: block; margin: 0 auto; }
+    .card figcaption { font-size: 12px; color: #71717a; margin-top: 8px; }
+    .card blockquote { border-left: 3px solid #f43f5e; margin: 14px 0; padding: 10px 16px; border-radius: 0 10px 10px 0; background: linear-gradient(90deg, rgba(244, 63, 94, 0.07), rgba(139, 92, 246, 0.03)); }
+    .card.dark-reader blockquote { background: linear-gradient(90deg, rgba(244, 63, 94, 0.14), rgba(139, 92, 246, 0.05)); }
+    .s-table, .clean-table { width: 100%; border-collapse: separate; border-spacing: 0; margin: 16px 0; font-size: 13px; border: 1px solid #e4e4e7; border-radius: 10px; overflow: hidden; }
+    .s-table th, .s-table td, .clean-table th, .clean-table td { border-bottom: 1px solid #e4e4e7; border-right: 1px solid #e4e4e7; padding: 8px 11px; text-align: left; }
+    .s-table th, .clean-table th { background: #f4f4f5; font-weight: 600; }
+    .card.dark-reader .s-table, .card.dark-reader .clean-table,
+    .card.dark-reader .s-table th, .card.dark-reader .s-table td,
+    .card.dark-reader .clean-table th, .card.dark-reader .clean-table td { border-color: rgba(255, 255, 255, 0.09); }
+    .card.dark-reader .s-table th, .card.dark-reader .clean-table th { background: rgba(255, 255, 255, 0.05); }
+    .code-box { margin: 16px 0; border-radius: 12px; overflow: hidden; background: #0c0c10; border: 1px solid rgba(255, 255, 255, 0.09); color: #e4e4e7; }
+    .code-head { display: flex; justify-content: space-between; align-items: center; padding: 7px 12px; background: rgba(255, 255, 255, 0.04); font-size: 11px; color: #a1a1aa; text-transform: uppercase; }
+    .code-box pre { margin: 0; padding: 14px; overflow-x: auto; font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; font-size: 12.5px; line-height: 1.6; }
+    .code-box code { background: transparent !important; color: #f4f4f5 !important; padding: 0; }
+    .pager { display: flex; justify-content: space-between; gap: 8px; margin-top: 22px; padding-top: 14px; border-top: 1px solid #e4e4e7; flex-wrap: wrap; }
+    .pager a { color: #e11d48; text-decoration: none; font-weight: 600; padding: 6px 13px; border: 1px solid rgba(244, 63, 94, 0.28); border-radius: 9px; background: rgba(244, 63, 94, 0.06); font-size: 12.5px; }
+    pre.raw-out { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; font-size: 12.5px; line-height: 1.65; color: #e4e4e7; background: #111116; padding: 16px 18px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.085); }
+    .hidden { display: none !important; }
+    @media (max-width: 960px) {
+      body { height: auto; overflow: auto; }
+      main.split { grid-template-columns: 1fr; }
+      .pane { min-height: 520px; border-right: none; border-bottom: 1px solid var(--border); }
+    }
+  </style>
+</head>
+<body>
+  <header class="wb-top">
+    <div class="wb-row">
+      <span class="brand"><span class="brand-gem">✦</span>Cherry-MD 本地 AI 对照工作台</span>
+      <span class="offline-pill">22.68 KiB WASM 微模型 · 100% 浏览器离线</span>
+    </div>
+    <div class="wb-row">
+      <button id="btn-demo" class="btn" type="button">内置示例</button>
+      <button id="btn-toggle-paste" class="btn" type="button">粘贴 HTML 提炼</button>
+      <button id="btn-theme" class="btn" type="button">☾ 夜读</button>
+      <button id="btn-copy-md" class="btn primary" type="button">✦ 复制纯净 Markdown</button>
+    </div>
+  </header>
+
+  <div id="paste-drawer">
+    <input id="paste-url" type="url" placeholder="可选：来源页面 URL（用于补全相对图片与翻页链接，例如 https://docs.example.com/guide）" />
+    <textarea id="paste-html" placeholder="直接粘贴任意网页 HTML 源码（数据永不出浏览器，纯本地 WebAssembly 毫秒级提炼）..."></textarea>
+    <div class="wb-row">
+      <button id="btn-analyze-html" class="btn primary" type="button">立即本地 AI 提炼</button>
+    </div>
+  </div>
+
+  <div id="status-banner" class="status-banner"></div>
+
+  <div class="kpi-bar">
+    <div class="kpi-chip"><span class="kpi-label">来源</span><span id="kpi-url" class="kpi-val">-</span></div>
+    <div class="kpi-chip"><span class="kpi-label">AI 判定</span><span id="kpi-route" class="kpi-val violet">-</span></div>
+    <div class="kpi-chip"><span class="kpi-label">微模型</span><span id="kpi-weights" class="kpi-val">-</span></div>
+    <div class="kpi-chip"><span class="kpi-label">WASM 推理</span><span id="kpi-engine-ms" class="kpi-val good">-</span></div>
+    <div class="kpi-chip"><span class="kpi-label">Token 瘦身</span><span id="kpi-tokens" class="kpi-val rose">-</span></div>
+  </div>
+
+  <main class="split">
+    <section class="pane">
+      <div class="pane-bar">
+        <span class="pane-title">原网页对照沙盒</span>
+        <div class="seg-group">
+          <button id="btn-xray-on" class="seg-btn active" type="button">AI 红剔绿留透视</button>
+          <button id="btn-xray-off" class="seg-btn" type="button">原貌</button>
+          <button id="btn-trace-list" class="seg-btn" type="button">AI 决策流 (0 剔 / 0 留)</button>
+        </div>
+      </div>
+      <div class="pane-body">
+        <iframe id="orig-frame" sandbox="allow-same-origin" title="原网页透视对比"></iframe>
+        <div id="trace-list-pane"></div>
+      </div>
+    </section>
+
+    <section class="pane">
+      <div class="pane-bar">
+        <span class="pane-title">提炼结果（零噪输出）</span>
+        <div class="seg-group">
+          <button id="tab-reader" class="seg-btn active" type="button">纯净阅读</button>
+          <button id="tab-markdown" class="seg-btn" type="button">Markdown</button>
+          <button id="tab-json" class="seg-btn" type="button">JSON 明细</button>
+        </div>
+      </div>
+      <div class="pane-body">
+        <div id="view-reader" class="right-scroll"></div>
+        <div id="view-markdown" class="right-scroll hidden"><pre id="md-out" class="raw-out"></pre></div>
+        <div id="view-json" class="right-scroll hidden"><pre id="json-out" class="raw-out"></pre></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="wasm_runtime.js"></script>
+  <script src="content_render.js"></script>
+  <script src="workbench.js"></script>
+</body>
+</html>

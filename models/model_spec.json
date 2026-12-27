@@ -1,0 +1,27 @@
+{
+  "name": "cherry-md-math-v6",
+  "format": "SXM1",
+  "model_kind": "math_cherry_v6",
+  "file": "math_cherry_v6.sxm",
+  "size_bytes": 23227,
+  "size_kib": 22.68,
+  "sha256": "a1d158ef26594ba2ca7cf58cb9b8d5d97630d7dfa6c13928498375be54341a49",
+  "quantization": "int8_per_row",
+  "zero_vocab": true,
+  "architecture": {
+    "node_features": 64,
+    "node_hidden1": 144,
+    "node_hidden2": 64,
+    "edge_features": 8,
+    "edge_hidden": 16,
+    "doc_posterior_features": 28,
+    "doc_hidden": 24,
+    "doc_outputs": 4,
+    "inference_algorithms": [
+      "submodular_redundancy_suppression",
+      "tree_crf_viterbi_map_dp",
+      "tree_belief_propagation"
+    ]
+  },
+  "license": "Apache-2.0"
+}
