@@ -268,6 +268,153 @@ async function testContentOverlayAndExtractOnly() {
   assert.ok(styles.includes("dark-reader"), "must support dark reader theme toggle");
 }
 
+async function testNoPhantomCloneAndReflowMediaGuard() {
+  const engine = await loadWasmRuntimeInContext();
+  const data = await engine.analyze(SAMPLE_HTML, "https://aliyun.example.com/product", { includeSnapshot: false });
+
+  function makeDomEl(tag, text = "", attrsInit = {}) {
+    const attrs = Object.entries(attrsInit).map(([name, value]) => ({ name, value: String(value) }));
+    const children = [];
+    const el = {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      id: attrsInit.id || "",
+      attributes: attrs,
+      childNodes: children,
+      children,
+      style: {},
+      getAttribute(k) {
+        const hit = attrs.find((a) => a.name.toLowerCase() === String(k).toLowerCase());
+        return hit ? hit.value : null;
+      },
+      setAttribute(k, v) {
+        const key = String(k);
+        const hit = attrs.find((a) => a.name.toLowerCase() === key.toLowerCase());
+        if (hit) hit.value = String(v);
+        else attrs.push({ name: key, value: String(v) });
+        if (key.toLowerCase() === "id") el.id = String(v);
+      },
+      removeAttribute(k) {
+        const idx = attrs.findIndex((a) => a.name.toLowerCase() === String(k).toLowerCase());
+        if (idx !== -1) attrs.splice(idx, 1);
+      },
+      appendChild(ch) {
+        children.push(ch);
+        return ch;
+      },
+      closest() { return null; },
+      attachShadow() {
+        const sh = makeMiniNode("#shadow");
+        el.shadowRoot = sh;
+        return sh;
+      },
+      get outerHTML() {
+        const attrStr = attrs.map((a) => ` ${a.name}="${a.value}"`).join("");
+        const inner = children.map((c) => (c.nodeType === 3 ? c.nodeValue : c.outerHTML)).join("");
+        return `<${tag.toLowerCase()}${attrStr}>${inner}</${tag.toLowerCase()}>`;
+      },
+    };
+    if (text) children.push({ nodeType: 3, nodeValue: text, textContent: text });
+    return el;
+  }
+
+  const rootHtml = makeDomEl("html");
+  rootHtml.cloneNode = () => {
+    throw new Error("captureLiveDomHtml must NEVER call active documentElement.cloneNode(true)!");
+  };
+  const bodyEl = makeDomEl("body");
+  const artEl = makeDomEl("article");
+  artEl.appendChild(makeDomEl("h1", "阿里云产品文档"));
+  artEl.appendChild(makeDomEl("p", "这是一段用于测试防止视频自动播放的正文内容。"));
+  const liveVideo = makeDomEl("video", "", { autoplay: "", src: "https://aliyun.example.com/hero.mp4" });
+  liveVideo.paused = true;
+  liveVideo.muted = true;
+  let pauseCalls = 0;
+  liveVideo.pause = () => {
+    pauseCalls++;
+    liveVideo.paused = true;
+  };
+  liveVideo.cloneNode = () => {
+    throw new Error("HTMLMediaElement must NEVER be cloned!");
+  };
+  bodyEl.appendChild(artEl);
+  bodyEl.appendChild(liveVideo);
+  rootHtml.appendChild(bodyEl);
+
+  const headEl = makeMiniNode("head");
+  const origHeadAppend = headEl.appendChild.bind(headEl);
+  headEl.appendChild = (ch) => {
+    const out = origHeadAppend(ch);
+    // Simulate host page IntersectionObserver auto-starting the paused video upon layout reflow!
+    if (ch && ch.id === "sentinel-split-layout-style") {
+      liveVideo.paused = false;
+      liveVideo.muted = false;
+    }
+    return out;
+  };
+
+  const mockDocument = {
+    documentElement: rootHtml,
+    head: headEl,
+    body: bodyEl,
+    implementation: {
+      createHTMLDocument() {
+        return {
+          createElement: (t) => makeDomEl(t),
+          createTextNode: (txt) => ({ nodeType: 3, nodeValue: String(txt), textContent: String(txt) }),
+        };
+      },
+    },
+    getElementById(id) {
+      return rootHtml.children.find((c) => c.id === id) || headEl.children.find((c) => c.id === id) || null;
+    },
+    createElement: (t) => makeMiniNode(t),
+    createTextNode: (txt) => ({ nodeType: 3, nodeValue: String(txt), textContent: String(txt) }),
+    querySelectorAll(sel) {
+      if (String(sel).includes("video")) return [liveVideo];
+      return [];
+    },
+  };
+
+  let capturedHtml = "";
+  let msgListener = null;
+  const sandbox = {
+    window: { innerWidth: 1440, innerHeight: 900 },
+    document: mockDocument,
+    DOMParser: MiniDOMParser,
+    location: { href: "https://aliyun.example.com/product", hostname: "aliyun.example.com" },
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout: (fn) => { fn(); return 0; },
+    clearTimeout: () => {},
+    chrome: {
+      storage: { local: { get: async () => ({}), set: async () => {} } },
+      runtime: {
+        sendMessage: async (msg) => {
+          if (msg.type === "sentinel_analyze") {
+            capturedHtml = msg.html;
+            return { ok: true, data };
+          }
+          return { ok: true };
+        },
+        onMessage: { addListener(fn) { msgListener = fn; } },
+      },
+    },
+  };
+
+  vm.runInNewContext(fs.readFileSync(path.join(EXT_DIR, "content_render.js"), "utf8"), sandbox);
+  vm.runInNewContext(fs.readFileSync(path.join(EXT_DIR, "content.js"), "utf8"), sandbox);
+  const res = await new Promise((resolve) =>
+    msgListener({ type: "sentinel_run_mode", mode: "split" }, {}, resolve)
+  );
+  assert.equal(res.ok, true);
+  assert.equal(capturedHtml.includes("<video"), false, "captured HTML must omit <video> nodes");
+  assert.equal(capturedHtml.includes("autoplay"), false, "captured HTML must not contain autoplay");
+  assert.ok(capturedHtml.includes("阿里云产品文档"), "article content must still be captured");
+  assert.ok(pauseCalls >= 1, "reflow media guard must immediately pause video auto-started by layout reflow");
+  assert.equal(liveVideo.paused, true, "previously paused live video must remain paused");
+  assert.equal(liveVideo.muted, true, "previously muted live video must remain muted");
+}
+
 function testMv3CspAndBrandingHygiene() {
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
@@ -305,6 +452,7 @@ async function main() {
   await testRealWasmInference();
   await testBackgroundWorkerZeroServer();
   await testContentOverlayAndExtractOnly();
+  await testNoPhantomCloneAndReflowMediaGuard();
   console.log("[PASS] test_extension_wasm_and_ui");
 }
 

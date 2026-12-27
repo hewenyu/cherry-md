@@ -14,6 +14,7 @@
   const DROP_SUBTREE_TAGS = new Set([
     "script", "style", "iframe", "object", "embed", "svg", "noscript", "template",
     "form", "input", "textarea", "button", "select", "meta", "link", "base",
+    "video", "audio", "source", "track",
   ]);
 
   const SHADOW_STYLES = `

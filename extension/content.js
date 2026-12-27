@@ -51,22 +51,133 @@
     }
   }
 
-  function captureLiveDomHtml() {
-    const clone = document.documentElement.cloneNode(true);
-    for (const id of [ROOT_ID, XRAY_STYLE_ID, SPLIT_LAYOUT_STYLE_ID]) {
-      const own = clone.querySelector("#" + id);
-      if (own) own.remove();
+  const INERT_SKIP_TAGS = new Set(["script", "video", "audio", "object", "embed"]);
+  const INERT_OWN_IDS = new Set([ROOT_ID, XRAY_STYLE_ID, SPLIT_LAYOUT_STYLE_ID]);
+
+  function cloneNodeIntoInertDoc(srcNode, inertDoc, depth) {
+    if (!srcNode || depth > 256) return null;
+    const nt = srcNode.nodeType;
+    if (nt === 3) {
+      return inertDoc.createTextNode(srcNode.nodeValue !== undefined ? srcNode.nodeValue : (srcNode.textContent || ""));
     }
-    const liveImgs = document.querySelectorAll("img");
-    const cloneImgs = clone.querySelectorAll("img");
-    for (let i = 0, n = Math.min(liveImgs.length, cloneImgs.length); i < n; i++) {
-      const liveSrc = liveImgs[i].currentSrc || "";
-      if (liveSrc.startsWith("http://") || liveSrc.startsWith("https://")) {
-        const attrSrc = cloneImgs[i].getAttribute("src") || "";
-        if (!attrSrc || attrSrc.startsWith("data:")) cloneImgs[i].setAttribute("data-original", liveSrc);
+    if (nt !== 1) return null;
+    const rawId = srcNode.id || (typeof srcNode.getAttribute === "function" ? srcNode.getAttribute("id") : "");
+    if (rawId && INERT_OWN_IDS.has(String(rawId))) return null;
+    const tag = String(srcNode.tagName || "").toLowerCase();
+    if (!tag || INERT_SKIP_TAGS.has(tag)) return null;
+
+    let dst;
+    try {
+      dst = inertDoc.createElement(tag);
+    } catch (_e) {
+      return null;
+    }
+    const attrs = srcNode.attributes;
+    if (attrs) {
+      for (let i = 0; i < attrs.length; i++) {
+        const a = attrs[i];
+        if (!a || !a.name) continue;
+        const aname = String(a.name).toLowerCase();
+        if (aname === "autoplay") continue;
+        try {
+          dst.setAttribute(a.name, a.value);
+        } catch (_e) {}
       }
     }
-    return "<!DOCTYPE html>\n" + clone.outerHTML;
+    if (tag === "img") {
+      const liveSrc = srcNode.currentSrc || "";
+      if (liveSrc.startsWith("http://") || liveSrc.startsWith("https://")) {
+        const attrSrc = (typeof srcNode.getAttribute === "function" ? srcNode.getAttribute("src") : "") || "";
+        if (!attrSrc || attrSrc.startsWith("data:")) {
+          try {
+            dst.setAttribute("data-original", liveSrc);
+          } catch (_e) {}
+        }
+      }
+    }
+    const children = srcNode.childNodes;
+    if (children) {
+      for (let i = 0; i < children.length; i++) {
+        const clonedChild = cloneNodeIntoInertDoc(children[i], inertDoc, depth + 1);
+        if (clonedChild) dst.appendChild(clonedChild);
+      }
+    }
+    return dst;
+  }
+
+  function captureLiveDomHtml() {
+    const rootEl = document.documentElement;
+    if (!rootEl) return "";
+    if (document.implementation && typeof document.implementation.createHTMLDocument === "function") {
+      const inertDoc = document.implementation.createHTMLDocument("");
+      const clonedRoot = cloneNodeIntoInertDoc(rootEl, inertDoc, 0);
+      if (clonedRoot && typeof clonedRoot.outerHTML === "string") {
+        return "<!DOCTYPE html>\n" + clonedRoot.outerHTML;
+      }
+    }
+    if (typeof rootEl.cloneNode === "function") {
+      const clone = rootEl.cloneNode(true);
+      for (const id of [ROOT_ID, XRAY_STYLE_ID, SPLIT_LAYOUT_STYLE_ID]) {
+        const own = clone.querySelector("#" + id);
+        if (own) own.remove();
+      }
+      if (typeof clone.querySelectorAll === "function") {
+        for (const m of clone.querySelectorAll("video,audio")) {
+          if (typeof m.remove === "function") m.remove();
+        }
+      }
+      const liveImgs = document.querySelectorAll("img");
+      const cloneImgs = clone.querySelectorAll("img");
+      for (let i = 0, n = Math.min(liveImgs.length, cloneImgs.length); i < n; i++) {
+        const liveSrc = liveImgs[i].currentSrc || "";
+        if (liveSrc.startsWith("http://") || liveSrc.startsWith("https://")) {
+          const attrSrc = cloneImgs[i].getAttribute("src") || "";
+          if (!attrSrc || attrSrc.startsWith("data:")) cloneImgs[i].setAttribute("data-original", liveSrc);
+        }
+      }
+      return "<!DOCTYPE html>\n" + clone.outerHTML;
+    }
+    return "<!DOCTYPE html>\n" + (rootEl.outerHTML || "");
+  }
+
+  function snapshotLiveMediaState() {
+    if (typeof document.querySelectorAll !== "function") {
+      return { all: [], pausedBefore: [], mutedBefore: new Map() };
+    }
+    const all = Array.from(document.querySelectorAll("video,audio")).filter(
+      (el) => !(typeof el.closest === "function" && el.closest("#" + ROOT_ID))
+    );
+    const pausedBefore = [];
+    const mutedBefore = new Map();
+    for (const el of all) {
+      if (el && el.paused) pausedBefore.push(el);
+      if (el) mutedBefore.set(el, Boolean(el.muted));
+    }
+    return { all, pausedBefore, mutedBefore };
+  }
+
+  function guardLiveMediaPlayback(mediaSnap, pauseAll) {
+    if (!mediaSnap) return;
+    const enforce = () => {
+      const targets = pauseAll ? mediaSnap.all : mediaSnap.pausedBefore;
+      for (const el of targets) {
+        if (!el) continue;
+        if (!el.paused && typeof el.pause === "function") {
+          try { el.pause(); } catch (_e) {}
+        }
+        if (mediaSnap.mutedBefore.has(el) && mediaSnap.mutedBefore.get(el) && !el.muted) {
+          try { el.muted = true; } catch (_e) {}
+        }
+      }
+    };
+    enforce();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(enforce);
+    }
+    if (typeof setTimeout === "function") {
+      setTimeout(enforce, 80);
+      setTimeout(enforce, 300);
+    }
   }
 
   function clearSplitLayout() {
@@ -95,6 +206,7 @@
     if (host && currentMode === "split") {
       host.style.width = wCss;
     }
+    const mediaSnap = snapshotLiveMediaState();
     const st = document.getElementById(SPLIT_LAYOUT_STYLE_ID);
     if (!st) return;
 
@@ -103,6 +215,7 @@
       "body { box-sizing: border-box !important; width: " + leftPx + "px !important; " +
       "max-width: " + leftPx + "px !important; min-width: 0 !important; " +
       "margin-left: 0 !important; margin-right: 0 !important; overflow-x: auto !important; }";
+    guardLiveMediaPlayback(mediaSnap, false);
   }
 
   function applySplitLayout() {
@@ -358,12 +471,15 @@
     persistPreferredAutoMode(mode);
     startUrlWatch();
 
+    const mediaSnap = snapshotLiveMediaState();
     if (mode === "split") {
       applySplitLayout();
       applyLiveXray(data.trace);
+      guardLiveMediaPlayback(mediaSnap, false);
     } else {
       clearSplitLayout();
       clearLiveXray();
+      guardLiveMediaPlayback(mediaSnap, true);
     }
 
     const host = document.createElement("div");
@@ -615,6 +731,14 @@
     }
     if (!resp || !resp.ok) {
       throw new Error((resp && resp.error) || "WASM engine unavailable");
+    }
+    if (typeof console !== "undefined" && typeof console.info === "function") {
+      const tr = Array.isArray(resp.data && resp.data.trace) ? resp.data.trace : [];
+      const kept = tr.filter((x) => x && x.kept).length;
+      console.info(
+        "[Cherry-MD] 提炼完成",
+        { mode, latency_ms: resp.data.engine_latency_ms, kept, pruned: tr.length - kept }
+      );
     }
     renderShadowOverlay(resp.data, mode === "reader" ? "reader" : "split");
     return { ok: true };

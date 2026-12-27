@@ -131,6 +131,20 @@ void test_extraction_quality_and_json_contract(sentinel::test::Context& ctx) {
     EXPECT_TRUE(ctx, parsed.value().at("content_markdown").as_string().find("grid-template-columns") != std::string::npos);
     EXPECT_TRUE(ctx, !parsed.value().at("annotated_html").as_string().empty());
     EXPECT_TRUE(ctx, !parsed.value().at("trace").as_array().empty());
+
+    const std::string media_html =
+        "<!DOCTYPE html><html><body><main><article><h1>云文档</h1>"
+        "<p>正文内容用于验证快照不会自动播放网页中的宣传视频与语音。</p>"
+        "<video autoplay src=\"https://aliyun.example.com/promo.mp4\"></video>"
+        "<audio autoplay src=\"https://aliyun.example.com/tts.mp3\"></audio>"
+        "</article></main></body></html>";
+    auto media_res = eng_res.value().extract_unified(
+        media_html, "https://aliyun.example.com/doc", "cherry-md-v6",
+        sentinel::article::ExtractOptions{true, true});
+    EXPECT_TRUE(ctx, media_res.has_value());
+    if (media_res) {
+        EXPECT_TRUE(ctx, media_res.value().article.annotated_html.find("autoplay") == std::string::npos);
+    }
 }
 
 }

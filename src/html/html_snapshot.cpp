@@ -120,6 +120,7 @@ std::string sanitize_tag_attrs(std::string_view attr_blob, bool& self_closing) {
         if ((low_key.size() >= 3U && low_key[0] == 'o' && low_key[1] == 'n' &&
              std::isalpha(static_cast<unsigned char>(low_key[2])) != 0) ||
             low_key == "srcdoc" ||
+            low_key == "autoplay" ||
             low_key.starts_with("data-sentinel-")) {
             continue;
         }
